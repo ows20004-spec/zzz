@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>벽돌 깨기</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: radial-gradient(circle at top, #26345c, #101426 70%);
+    color: #f7f8ff; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 20px;
+  }
+  .game { width: min(94vw, 760px); text-align: center; }
+  h1 { margin: 0 0 12px; letter-spacing: 2px; }
+  .hud {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 12px; margin: 0 auto 12px; max-width: 700px; font-weight: 700;
+  }
+  .pill { background: #ffffff14; border: 1px solid #ffffff26; border-radius: 999px; padding: 8px 15px; }
+  canvas {
+    display: block; width: 100%; height: auto; aspect-ratio: 700 / 480;
+    background: linear-gradient(180deg, #171f3b, #11172b);
+    border: 1px solid #ffffff30; border-radius: 16px;
+    box-shadow: 0 18px 55px #0008; touch-action: none;
+  }
+  .controls { display: flex; justify-content: center; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  button {
+    border: 0; border-radius: 999px; padding: 10px 20px; cursor: pointer;
+    color: #101426; background: #8be9fd; font-weight: 800; font-size: 15px;
+  }
+  button.secondary { background: #ffffff20; color: white; border: 1px solid #ffffff35; }
+  .hint { color: #c4cbe2; font-size: 13px; margin: 12px 0 0; line-height: 1.6; }
+</style>
+</head>
+<body>
+<main class="game">
+  <h1>🧱 벽돌 깨기</h1>
+  <div class="hud">
+    <span class="pill">점수 <span id="score">0</span></span>
+    <span class="pill">목숨 <span id="lives">3</span></span>
+    <span class="pill">레벨 <span id="level">1</span></span>
+  </div>
+  <canvas id="board" width="700" height="480" aria-label="벽돌 깨기 게임"></canvas>
+  <div class="controls">
+    <button id="startBtn">게임 시작</button>
+    <button id="pauseBtn" class="secondary">일시정지</button>
+    <button id="restartBtn" class="secondary">다시 시작</button>
+  </div>
+  <p class="hint">키보드: ← → 또는 A / D · 마우스: 패들 이동 · 모바일: 화면을 터치한 채 좌우 이동<br>공이 패들에 닿으면 튕겨 나가요. 모든 벽돌을 깨면 다음 레벨로 이동합니다!</p>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const scoreEl = document.getElementById('score');
+  const livesEl = document.getElementById('lives');
+  const levelEl = document.getElementById('level');
+  const startBtn = document.getElementById('startBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const restartBtn = document.getElementById('restartBtn');
+
+  const paddle = { w: 112, h: 13, x: W / 2 - 56, y: H - 34, speed: 8 };
+  const ball = { x: W / 2, y: H - 55, r: 8, dx: 4, dy: -4 };
+  const keys = { left: false, right: false };
+  let bricks = [], score = 0, lives = 3, level = 1;
+  let running = false, paused = false, ended = false;
+  let animationId = null;
+
+  const colors = ['#ff6b8a', '#ffb86b', '#ffe66d', '#67e8a5', '#67c9ff'];
+
+  function makeBricks() {
+    bricks = [];
+    const rows = Math.min(4 + level, 7), cols = 9;
+    const gap = 8, side = 34, top = 58;
+    const bw = (W - side * 2 - gap * (cols - 1)) / cols, bh = 22;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        bricks.push({
+          x: side + c * (bw + gap), y: top + r * (bh + gap),
+          w: bw, h: bh, alive: true, color: colors[r % colors.length],
+          hits: level >= 3 && r < 2 ? 2 : 1
+        });
+      }
+    }
+  }
+
+  function resetBall() {
+    ball.x = W / 2; ball.y = H - 55;
+    const speed = Math.min(4 + (level - 1) * 0.45, 7);
+    ball.dx = (Math.random() > 0.5 ? 1 : -1) * speed;
+    ball.dy = -speed;
+    paddle.x = W / 2 - paddle.w / 2;
+  }
+
+  function updateHud() {
+    scoreEl.textContent = score;
+    livesEl.textContent = lives;
+    levelEl.textContent = level;
+  }
+
+  function resetGame() {
+    score = 0; lives = 3; level = 1; running = false; paused = false; ended = false;
+    makeBricks(); resetBall(); updateHud(); draw();
+    startBtn.textContent = '게임 시작';
+    pauseBtn.textContent = '일시정지';
+  }
+
+  function drawRoundedRect(x, y, w, h, radius, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radius);
+    ctx.fill();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    // subtle stars
+    ctx.fillStyle = '#ffffff18';
+    for (let i = 0; i < 34; i++) {
+      const x = (i * 97) % W, y = (i * 53) % H;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    bricks.forEach(b => {
+      if (!b.alive) return;
+      drawRoundedRect(b.x, b.y, b.w, b.h, 5, b.color);
+      if (b.hits > 1) {
+        ctx.fillStyle = '#18203a'; ctx.font = 'bold 12px system-ui';
+        ctx.textAlign = 'center'; ctx.fillText('2', b.x + b.w / 2, b.y + 16);
+      }
+    });
+    // paddle glow
+    ctx.shadowColor = '#8be9fd'; ctx.shadowBlur = 15;
+    drawRoundedRect(paddle.x, paddle.y, paddle.w, paddle.h, 8, '#8be9fd');
+    ctx.shadowBlur = 0;
+    // ball
+    ctx.shadowColor = '#fff'; ctx.shadowBlur = 14;
+    ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.shadowBlur = 0;
+
+    if (!running || paused || ended) {
+      ctx.fillStyle = '#080d1acc'; ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff'; ctx.font = '800 30px system-ui';
+      let title = ended ? (lives <= 0 ? '게임 오버!' : '🎉 클리어!');
+      title = paused ? '일시정지' : title;
+      if (!ended && !paused) title = '준비됐나요?';
+      ctx.fillText(title, W / 2, H / 2 - 8);
+      ctx.fillStyle = '#c4cbe2'; ctx.font = '16px system-ui';
+      ctx.fillText(ended ? '다시 시작 버튼을 눌러 도전하세요' : paused ? '일시정지 버튼을 눌러 계속하기' : '게임 시작 버튼을 누르세요', W / 2, H / 2 + 28);
+    }
+  }
+
+  function movePaddle() {
+    if (keys.left) paddle.x -= paddle.speed;
+    if (keys.right) paddle.x += paddle.speed;
+    paddle.x = Math.max(0, Math.min(W - paddle.w, paddle.x));
+  }
+
+  function update() {
+    movePaddle();
+    ball.x += ball.dx; ball.y += ball.dy;
+    if (ball.x - ball.r < 0 || ball.x + ball.r > W) ball.dx *= -1;
+    if (ball.y - ball.r < 0) ball.dy *= -1;
+
+    // paddle collision
+    if (ball.dy > 0 && ball.y + ball.r >= paddle.y &&
+        ball.y - ball.r <= paddle.y + paddle.h &&
+        ball.x >= paddle.x && ball.x <= paddle.x + paddle.w) {
+      const hit = (ball.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2);
+      const speed = Math.hypot(ball.dx, ball.dy);
+      const angle = hit * 1.05;
+      ball.dx = speed * Math.sin(angle);
+      ball.dy = -Math.abs(speed * Math.cos(angle));
+      ball.y = paddle.y - ball.r;
+    }
+
+    // brick collision
+    for (const b of bricks) {
+      if (!b.alive) continue;
+      if (ball.x + ball.r > b.x && ball.x - ball.r < b.x + b.w &&
+          ball.y + ball.r > b.y && ball.y - ball.r < b.y + b.h) {
+        ball.dy *= -1;
+        b.hits--;
+        if (b.hits <= 0) { b.alive = false; score += 10; }
+        else score += 5;
+        updateHud();
+        break;
+      }
+    }
+
+    if (ball.y - ball.r > H) {
+      lives--; updateHud();
+      if (lives <= 0) { ended = true; running = false; }
+      else resetBall();
+    }
+
+    if (bricks.every(b => !b.alive)) {
+      level++;
+      if (level > 5) { ended = true; running = false; }
+      else { makeBricks(); resetBall(); }
+      updateHud();
+    }
+  }
+
+  function loop() {
+    if (!running || paused || ended) return;
+    update(); draw();
+    if (running && !paused && !ended) animationId = requestAnimationFrame(loop);
+  }
+
+  function start() {
+    if (ended) return;
+    if (paused) { paused = false; running = true; pauseBtn.textContent = '일시정지'; }
+    else if (!running) { running = true; }
+    startBtn.textContent = '게임 진행 중';
+    cancelAnimationFrame(animationId);
+    loop();
+  }
+
+  startBtn.addEventListener('click', start);
+  pauseBtn.addEventListener('click', () => {
+    if (!running || ended) return;
+    paused = !paused;
+    pauseBtn.textContent = paused ? '계속하기' : '일시정지';
+    if (paused) { cancelAnimationFrame(animationId); draw(); }
+    else loop();
+  });
+  restartBtn.addEventListener('click', resetGame);
+
+  window.addEventListener('keydown', e => {
+    if (['ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+    if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') keys.left = true;
+    if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') keys.right = true;
+    if (e.key === ' ' && !running) start();
+  });
+  window.addEventListener('keyup', e => {
+    if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') keys.left = false;
+    if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') keys.right = false;
+  });
+
+  function pointerMove(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const x = (e.clientX - rect.left) * scaleX;
+    paddle.x = Math.max(0, Math.min(W - paddle.w, x - paddle.w / 2));
+    if (!running) draw();
+  }
+  canvas.addEventListener('pointermove', pointerMove);
+  canvas.addEventListener('pointerdown', e => { pointerMove(e); if (!running && !ended) start(); });
+
+  makeBricks(); resetBall(); updateHud(); draw();
+})();
+</script>
+</body>
+</html>
